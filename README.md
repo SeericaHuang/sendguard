@@ -1,0 +1,2 @@
+# sendguard
+ai-email-formatter
