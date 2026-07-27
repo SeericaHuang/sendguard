@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "SendGuard",
+  "version": "0.1.0",
+  "description": "在 Gmail 粘贴富文本时，本地检测潜在的邮件格式兼容风险。",
+  "content_scripts": [
+    {
+      "matches": ["https://mail.google.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}
