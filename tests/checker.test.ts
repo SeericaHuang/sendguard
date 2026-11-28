@@ -102,4 +102,59 @@ describe("checkDraft", () => {
     const [finding] = checkDraft({ subject: "", body: "Hi [Name], welcome." });
     expect(finding).toMatchObject({ kind: "placeholder", excerpt: "[Name]", where: "body" });
   });
+
+  describe("附件检查", () => {
+    const missing = (body: string, subject = "", attachments = 0) =>
+      checkDraft({ subject, body, attachments }).some(({ code }) => code === "missing-attachment");
+
+    it("英文里说了附件或截图却没放", () => {
+      expect(missing("Here's how to do it (screenshots attached for reference):")).toBe(true);
+      expect(missing("Please find attached the report.")).toBe(true);
+      expect(missing("I've attached the latest deck.")).toBe(true);
+      expect(missing("Attached is the invoice for October.")).toBe(true);
+      expect(missing("See attached for details.")).toBe(true);
+      expect(missing("The contract is enclosed.")).toBe(true);
+    });
+
+    it("中文里说了附件或截图却没放", () => {
+      expect(missing("方案见附件，请查收。")).toBe(true);
+      expect(missing("附件是本周的周报。")).toBe(true);
+      expect(missing("附上报价单，供参考。")).toBe(true);
+      expect(missing("操作步骤截图如下：")).toBe(true);
+      expect(missing("具体位置见下图。")).toBe(true);
+      expect(missing("我附了几张截图。")).toBe(true);
+    });
+
+    it("主题里提到附件也算", () => {
+      expect(missing("您好", "报价单见附件")).toBe(true);
+    });
+
+    it("已经放了附件或图片就不提示", () => {
+      expect(missing("方案见附件，请查收。", "", 1)).toBe(false);
+      expect(missing("Screenshots attached for reference.", "", 2)).toBe(false);
+    });
+
+    it("无法判断附件数量时跳过", () => {
+      expect(
+        checkDraft({ subject: "", body: "方案见附件。" }).some(({ code }) => code === "missing-attachment"),
+      ).toBe(false);
+    });
+
+    it("泛泛提到或否定的说法不提示", () => {
+      expect(missing("上次的附件你看了吗？")).toBe(false);
+      expect(missing("附件太大发不出去，我改用网盘。")).toBe(false);
+      expect(missing("这次没有附件，内容都在正文里。")).toBe(false);
+      expect(missing("不用附截图了。")).toBe(false);
+      expect(missing("No attachment needed for this one.")).toBe(false);
+      expect(missing("The team is very attached to this idea.")).toBe(false);
+      expect(missing("How do I add an attachment in Gmail?")).toBe(false);
+    });
+
+    it("命中时带上原文", () => {
+      const finding = checkDraft({ subject: "", body: "Hi Tom,\nPlease find attached the report.", attachments: 0 }).find(
+        ({ code }) => code === "missing-attachment",
+      );
+      expect(finding).toMatchObject({ kind: "attachment", where: "body", excerpt: "Please find attached the report." });
+    });
+  });
 });

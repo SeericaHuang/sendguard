@@ -1,9 +1,9 @@
-export type FindingKind = "placeholder" | "markdown" | "ai-residue";
+export type FindingKind = "placeholder" | "markdown" | "ai-residue" | "attachment";
 
 export interface Finding {
   kind: FindingKind;
+  /** 规则代码；界面文案按它在 i18n.ts 里取。 */
   code: string;
-  title: string;
   /** 命中的原文片段，供用户在正文里定位。 */
   excerpt: string;
   where: "subject" | "body";
@@ -13,6 +13,11 @@ export interface DraftInput {
   subject: string;
   /** 用户本次撰写的正文文字，不含引用的历史邮件和签名。 */
   body: string;
+  /**
+   * 这封邮件里已经放了多少附件、正文图片或云端文件链接。
+   * 不传表示无法判断，此时跳过附件检查。
+   */
+  attachments?: number;
 }
 
 const EXCERPT_LIMIT = 60;
@@ -24,7 +29,6 @@ const PLACEHOLDER_WORDS =
 interface LineRule {
   kind: FindingKind;
   code: string;
-  title: string;
   /** 返回命中的片段；没命中返回 null。 */
   match(line: string): string | null;
 }
@@ -48,13 +52,11 @@ const PLACEHOLDER_RULES: LineRule[] = [
   {
     kind: "placeholder",
     code: "curly-placeholder",
-    title: "有没替换的占位符",
     match: (line) => firstMatch(line, /\{\{\s*[^{}\n]{1,40}?\s*\}\}/),
   },
   {
     kind: "placeholder",
     code: "bracket-placeholder",
-    title: "有没替换的占位符",
     match: (line) =>
       bracketPlaceholder(line, /\[([^[\]\n]{1,40})\]/g) ??
       bracketPlaceholder(line, /【([^【】\n]{1,20})】/g) ??
@@ -63,7 +65,6 @@ const PLACEHOLDER_RULES: LineRule[] = [
   {
     kind: "placeholder",
     code: "fill-in-note",
-    title: "有没填写的提示语",
     match: (line) =>
       firstMatch(line, /[（(](?:此处|这里|请)(?:填写|插入|补充|输入)[^）)\n]{0,20}[）)]/) ??
       firstMatch(line, /\((?:insert|add|enter|fill in)\b[^)\n]{0,40}\)/i),
@@ -71,7 +72,6 @@ const PLACEHOLDER_RULES: LineRule[] = [
   {
     kind: "placeholder",
     code: "stand-in-text",
-    title: "有占位用的文字",
     match: (line) =>
       firstMatch(line, /(?<![A-Za-z0-9])[Xx]{2,}(?![A-Za-z0-9])/) ??
       firstMatch(line, /某某/) ??
@@ -83,31 +83,26 @@ const MARKDOWN_RULES: LineRule[] = [
   {
     kind: "markdown",
     code: "md-heading",
-    title: "有没渲染的 Markdown 标题符号",
     match: (line) => firstMatch(line, /^\s{0,3}#{1,6}\s+\S.*/),
   },
   {
     kind: "markdown",
     code: "md-bold",
-    title: "有没渲染的 Markdown 加粗符号",
     match: (line) => firstMatch(line, /\*\*[^*\s][^*\n]*\*\*/),
   },
   {
     kind: "markdown",
     code: "md-fence",
-    title: "有没渲染的 Markdown 代码围栏",
     match: (line) => firstMatch(line, /^\s*```.*/),
   },
   {
     kind: "markdown",
     code: "md-table",
-    title: "有没渲染的 Markdown 表格",
     match: (line) => firstMatch(line, /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/),
   },
   {
     kind: "markdown",
     code: "md-link",
-    title: "有没渲染的 Markdown 链接",
     match: (line) => firstMatch(line, /\[[^\]\n]+\]\(https?:\/\/[^)\s]+\)/),
   },
 ];
@@ -135,6 +130,36 @@ const AI_ANYWHERE_PATTERNS = [
   /作为(?:一个|一名)?\s*(?:AI|人工智能)(?:助手|语言模型|模型)?/,
 ];
 
+/**
+ * 明确表示“这封邮件带了附件或截图”的说法。
+ * 只认这类肯定的交付说法，“上次的附件”“附件太大”之类泛泛提到的不算，宁可漏报也不误报。
+ */
+const ATTACHMENT_MENTION_PATTERNS = [
+  /\b(?:see|find|please find|i(?:'ve|’ve| have)?|we(?:'ve|’ve| have)?|is|are|have)\s+(?:also\s+)?(?:the\s+)?attached\b/i,
+  /\battached\s+(?:is|are|please|you(?:'ll|’ll| will)? find|herewith|for (?:your )?reference|below|here)\b/i,
+  /\b(?:screenshots?|files?|documents?|reports?|slides?|deck|pdfs?|images?|photos?|pictures?|invoices?|contracts?|cv|resume|spreadsheets?|sheets?)\s+(?:(?:is|are)\s+)?attached\b/i,
+  /\b(?:attaching|enclosed|in the attachments?|the attached|see attachments?)\b/i,
+  /(?:见附件|详见附件|参见附件|请查收|查收附件|附件(?:是|为|中|里|内|如下|请)|附上|随信附|附了|已附|另附|附带了)/,
+  /(?:截图如下|如下图|见下图|见截图|截图见|附图|附截图|(?:附|放)了?(?:几张|一张|两张|一些)?截图)/,
+];
+
+/** 否定说法：这些行即使出现“附件”字样也不算。 */
+const ATTACHMENT_NEGATION = /(?:没有|没|不用|无需|不需要|不再|未|无)[^。\n]{0,4}(?:附|截图)|\b(?:no|without|not)\s+(?:any\s+)?(?:an?\s+)?(?:attach|screenshot)/i;
+
+function findMissingAttachment(lines: string[], where: Finding["where"], findings: Finding[]): boolean {
+  const hit = lines.find(
+    (line) => !ATTACHMENT_NEGATION.test(line) && ATTACHMENT_MENTION_PATTERNS.some((pattern) => pattern.test(line)),
+  );
+  if (!hit) return false;
+  findings.push({
+    kind: "attachment",
+    code: "missing-attachment",
+    excerpt: clip(hit),
+    where,
+  });
+  return true;
+}
+
 const AI_EDGE_LINES = 3;
 
 function clip(text: string): string {
@@ -152,7 +177,7 @@ function runLineRules(
     for (const line of lines) {
       const hit = rule.match(line);
       if (hit === null) continue;
-      findings.push({ kind: rule.kind, code: rule.code, title: rule.title, excerpt: clip(hit), where });
+      findings.push({ kind: rule.kind, code: rule.code, excerpt: clip(hit), where });
       break;
     }
   }
@@ -160,26 +185,27 @@ function runLineRules(
 
 function findAiResidue(lines: string[], findings: Finding[]): void {
   const nonEmpty = lines.filter((line) => line.trim().length > 0);
-  const push = (code: string, title: string, line: string) =>
-    findings.push({ kind: "ai-residue", code, title, excerpt: clip(line), where: "body" });
+  const push = (code: string, line: string) =>
+    findings.push({ kind: "ai-residue", code, excerpt: clip(line), where: "body" });
 
   const head = nonEmpty.slice(0, AI_EDGE_LINES);
   const headHit = head.find((line) => AI_HEAD_PATTERNS.some((pattern) => pattern.test(line.trim())));
-  if (headHit) push("ai-opening", "开头像是 AI 的开场白", headHit);
+  if (headHit) push("ai-opening", headHit);
 
   const tail = nonEmpty.slice(-AI_EDGE_LINES);
   const tailHit = tail.find((line) => AI_TAIL_PATTERNS.some((pattern) => pattern.test(line)));
-  if (tailHit) push("ai-closing", "结尾像是 AI 的追问", tailHit);
+  if (tailHit) push("ai-closing", tailHit);
 
   const selfHit = nonEmpty.find((line) => AI_ANYWHERE_PATTERNS.some((pattern) => pattern.test(line)));
-  if (selfHit) push("ai-self-reference", "正文里有 AI 的自称", selfHit);
+  if (selfHit) push("ai-self-reference", selfHit);
 }
 
 /**
- * 检查一封待发送的邮件里常见的疏忽：没替换的占位符、没渲染的 Markdown 符号、AI 对话的头尾残留。
+ * 检查一封待发送的邮件里常见的疏忽：没替换的占位符、没渲染的 Markdown 符号、AI 对话的头尾残留，
+ * 以及正文说了有附件却没放。
  * 每类规则最多报一条，并带上第一处命中的原文。
  */
-export function checkDraft({ subject, body }: DraftInput): Finding[] {
+export function checkDraft({ subject, body, attachments }: DraftInput): Finding[] {
   const findings: Finding[] = [];
   const subjectLines = subject.trim() ? [subject] : [];
   const bodyLines = body.split(/\r?\n/);
@@ -188,6 +214,9 @@ export function checkDraft({ subject, body }: DraftInput): Finding[] {
   runLineRules(bodyLines, PLACEHOLDER_RULES, "body", findings);
   runLineRules(bodyLines, MARKDOWN_RULES, "body", findings);
   findAiResidue(bodyLines, findings);
+  if (attachments === 0 && !findMissingAttachment(bodyLines, "body", findings)) {
+    findMissingAttachment(subjectLines, "subject", findings);
+  }
 
   // 同一个片段被两条占位符规则同时命中时只留一条。
   const seen = new Set<string>();
