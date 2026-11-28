@@ -1,3 +1,3 @@
-import { installPasteGuard } from "./gmail";
+import { installSendGuard } from "./gmail";
 
-installPasteGuard(document);
+installSendGuard(document);

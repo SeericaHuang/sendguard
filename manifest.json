@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "SendGuard",
-  "version": "0.1.0",
-  "description": "在 Gmail 粘贴富文本时，本地检测潜在的邮件格式兼容风险。",
+  "version": "0.3.0",
+  "description": "在 Gmail 点击发送前，本地检查没替换的占位符、没渲染的 Markdown 符号和 AI 对话残留。",
   "content_scripts": [
     {
       "matches": ["https://mail.google.com/*"],

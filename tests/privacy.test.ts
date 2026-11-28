@@ -13,7 +13,7 @@ describe("privacy boundaries", () => {
   });
 
   it("运行时代码不包含联网和持久化调用", () => {
-    const sourceFiles = ["src/content.ts", "src/gmail.ts", "src/analyzer.ts", "src/panel.ts"];
+    const sourceFiles = ["src/content.ts", "src/gmail.ts", "src/checker.ts", "src/panel.ts"];
     const source = sourceFiles.map((file) => readFileSync(resolve(file), "utf8")).join("\n");
     expect(source).not.toMatch(/\bfetch\s*\(/);
     expect(source).not.toMatch(/\bXMLHttpRequest\b/);
