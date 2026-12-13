@@ -13,8 +13,8 @@ sendguard-docs/
         └── SendGuard-product-backlog.md
 ```
 
-- `product/prd/`：只描述当前已经实现并可验证的产品行为。
-- `product/todo/`：存放尚未实现的需求、已知缺口、待决策事项和后续验收设想。
+- `product/prd/`：只描述当前已经实现并可验证的产品行为。当前对应版本 0.3.0（Gmail 发送前疏忽检查）。
+- `product/todo/`：存放尚未实现的需求、待验证事项、已知缺口、待决策问题，以及已放弃的方向。
 
 ## 维护规则
 
